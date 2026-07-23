@@ -1,6 +1,6 @@
 # Kinorium MCP
 
-[![CI](https://github.com/gb64/kinorium-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/gb64/kinorium-mcp/actions/workflows/ci.yml)
+[![CI](https://github.com/vitaxa/kinorium-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/vitaxa/kinorium-mcp/actions/workflows/ci.yml)
 [![Docker Pulls](https://img.shields.io/docker/pulls/gb64/kinorium-mcp)](https://hub.docker.com/r/gb64/kinorium-mcp)
 
 Персональный self-hosted MCP-сервер для ChatGPT. Он периодически синхронизирует профиль Kinorium в SQLite, а все обычные MCP-запросы обслуживает только из локального снимка.
