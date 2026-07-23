@@ -1,0 +1,35 @@
+{
+	http_port {$CADDY_HTTP_PORT:80}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+
+	@sensitive_browser path /admin/kinorium/browser/*
+	log_skip @sensitive_browser
+
+	@oauth path /oauth/* /.well-known/oauth-authorization-server /.well-known/openid-configuration /jwks
+	reverse_proxy @oauth app:3002
+
+	handle_path /admin/kinorium/browser/* {
+		forward_auth app:3000 {
+			uri /admin/browser-auth
+		}
+		reverse_proxy browser:6080
+	}
+
+	reverse_proxy app:3000
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	}
+}

@@ -1,0 +1,25 @@
+FROM node:22-bookworm AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY tsconfig.json tsconfig.build.json ./
+COPY src ./src
+RUN npm run build
+
+FROM node:22-bookworm
+ENV NODE_ENV=production DISPLAY=:99 CHROMIUM_EXECUTABLE_PATH=/usr/bin/chromium
+WORKDIR /app
+RUN apt-get update \
+  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends chromium xvfb x11vnc novnc websockify \
+  && rm -rf /var/lib/apt/lists/*
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev \
+  && npm cache clean --force
+COPY --from=build /app/dist ./dist
+COPY docker ./docker
+RUN mkdir -p /browser-data/profile /data \
+  && chmod +x /app/docker/start-browser.sh /app/docker/start-worker.sh \
+  && chown -R node:node /browser-data /data /app
+USER node
+EXPOSE 3001 6080
+CMD ["/app/docker/start-browser.sh"]

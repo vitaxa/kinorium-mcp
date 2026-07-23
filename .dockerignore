@@ -1,0 +1,10 @@
+node_modules
+dist
+coverage
+.git
+.idea
+data
+browser-data
+secrets
+test-results
+playwright-report

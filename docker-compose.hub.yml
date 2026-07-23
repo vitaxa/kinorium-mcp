@@ -1,0 +1,16 @@
+services:
+  setup:
+    build: !reset null
+    image: gb64/kinorium-mcp:latest
+
+  app:
+    build: !reset null
+    image: gb64/kinorium-mcp:latest
+
+  worker:
+    build: !reset null
+    image: gb64/kinorium-mcp-browser:latest
+
+  browser:
+    build: !reset null
+    image: gb64/kinorium-mcp-browser:latest
