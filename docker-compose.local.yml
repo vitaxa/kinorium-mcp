@@ -1,0 +1,16 @@
+services:
+  app:
+    environment:
+      NODE_ENV: development
+      PUBLIC_BASE_URL: http://localhost
+      MCP_RESOURCE_URL: http://localhost
+
+  worker:
+    environment:
+      NODE_ENV: development
+      PUBLIC_BASE_URL: http://localhost
+      MCP_RESOURCE_URL: http://localhost
+
+  caddy:
+    volumes:
+      - ./Caddyfile.local:/etc/caddy/Caddyfile:ro
