@@ -1,8 +1,18 @@
 import * as cheerio from "cheerio";
 import type { AnyNode } from "domhandler";
-import type { ScrapedCollection, ScrapedEntity, ScrapedReview, ScrapedWatchEvent } from "./types.js";
+import type {
+  ScrapedCollection,
+  ScrapedCredit,
+  ScrapedEntity,
+  ScrapedReview,
+  ScrapedWatchEvent,
+} from "./types.js";
 
-export function parseMediaPage(html: string, baseUrl: string, source: "ratings" | "watchlist" | "diary" | "reviews" | "collection") {
+export function parseMediaPage(
+  html: string,
+  baseUrl: string,
+  source: "ratings" | "watchlist" | "diary" | "reviews" | "collection" | "recommendations",
+) {
   const $ = cheerio.load(html);
   const entities: ScrapedEntity[] = [];
   const watchEvents: ScrapedWatchEvent[] = [];
@@ -15,8 +25,13 @@ export function parseMediaPage(html: string, baseUrl: string, source: "ratings" 
   // stable top-level list cards and use the broad selector only for fixtures or
   // alternate layouts.
   const filmCards = $(".filmList > .item, .filmList > .user-status-list, .statusList .statuses > .item.with_movie").toArray();
+  const recommendationCards = source === "recommendations"
+    ? $(".item[data-id]").toArray()
+    : [];
   const isKinoriumProfileLayout = $(".userPage,.statusList,.filmList").length > 0;
-  const candidates = filmCards.length > 0
+  const candidates = recommendationCards.length > 0
+    ? recommendationCards
+    : filmCards.length > 0
     ? filmCards
     : isKinoriumProfileLayout
       ? []
@@ -41,11 +56,11 @@ export function parseMediaPage(html: string, baseUrl: string, source: "ratings" 
     const text = clean(root.text());
     const years = parseYears(text);
     const status = clean(statusWidget.attr("data-status") ?? "").toLowerCase();
-    const userRating = source === "collection" ? null : numberFrom(root.attr("data-user-rating")
+    const userRating = source === "collection" || source === "recommendations" ? null : numberFrom(root.attr("data-user-rating")
       ?? statusWidget.attr("data-rating")
       ?? root.find(".user-rating,.rating-user,[data-rating]").first().attr("data-rating")
       ?? root.find(".user-rating,.rating-user").first().text());
-    const originalTitle = originalTitleFrom(root.find(".item__name-orig,.statusContent > small,.original-title,.subtitle").first().text());
+    const originalTitle = originalTitleFrom(root.find(".item__name-orig,.statusContent > small,.original-title,.title_orig,.subtitle").first().text());
     const entity: ScrapedEntity = {
       kinoriumId,
       entityType: inferType(text, href),
@@ -54,7 +69,12 @@ export function parseMediaPage(html: string, baseUrl: string, source: "ratings" 
       yearFrom: years.from,
       yearTo: years.to,
       kinoriumUrl: absoluteUrl(href ?? `/${kinoriumId}/`, baseUrl),
-      posterUrl: absoluteUrlOrNull(root.find("img").first().attr("src") ?? root.find("img").first().attr("data-src"), baseUrl),
+      posterUrl: absoluteUrlOrNull(
+        root.find("img").first().attr("data-preload")
+          ?? root.find("img").first().attr("data-src")
+          ?? root.find("img").first().attr("src"),
+        baseUrl,
+      ),
       userRating,
       ratingAt: dateFrom(root.find("time").first().attr("datetime") ?? root.find(".filmList__date-links,.date").first().text()),
       isWatched: source === "ratings" || status === "done" || root.hasClass("status_done"),
@@ -89,6 +109,95 @@ export function parseMediaPage(html: string, baseUrl: string, source: "ratings" 
 
   const nextHref = nextPageHref($);
   return { entities, watchEvents, reviews, nextHref: nextHref ? absoluteUrl(nextHref, baseUrl) : null };
+}
+
+/** Parses the HTML fragment returned by Kinorium's title-search handler. */
+export function parseSearchResponse(payload: string, baseUrl: string): ScrapedEntity[] {
+  try {
+    const parsed = JSON.parse(payload) as { result?: { html?: unknown } };
+    const html = typeof parsed.result?.html === "string" ? parsed.result.html : "";
+    return html ? parseMediaPage(html, baseUrl, "recommendations").entities : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Parses a full Kinorium movie page. Unlike parseMediaPage, this intentionally
+ * ignores sliders and feeds embedded on the page and reads only the canonical
+ * movie JSON-LD plus narrowly scoped detail sections.
+ */
+export function parseCatalogItemPage(html: string, baseUrl: string): ScrapedEntity | undefined {
+  const $ = cheerio.load(html);
+  const jsonLd = movieJsonLd($);
+  const canonicalUrl = clean(
+    $('link[rel="canonical"]').attr("href")
+      ?? stringValue(jsonLd?.url)
+      ?? stringValue(jsonLd?.["@id"]),
+  );
+  const kinoriumId = extractKinoriumId(canonicalUrl);
+  const title = clean(stringValue(jsonLd?.name) || $('meta[name="title"]').attr("content") || $("h1").first().text());
+  if (!kinoriumId || !title) return undefined;
+
+  const datePublished = stringValue(jsonLd?.datePublished);
+  const headingYear = /(?:фильм|сериал)?[,\s(]+((?:18|19|20)\d{2})\)?/i.exec(
+    $('meta[property="og:title"]').attr("content") ?? $("title").text(),
+  )?.[1];
+  const year = headingYear
+    ? Number(headingYear)
+    : datePublished ? Number(/^(\d{4})/.exec(datePublished)?.[1]) : null;
+  const genres = stringArray(jsonLd?.genre);
+  const countries = countryNames(jsonLd?.countryOfOrigin);
+  const credits = [
+    ...creditsFromJsonLd(jsonLd?.director, "director"),
+    ...creditsFromJsonLd(jsonLd?.actor, "actor"),
+    ...creditsFromRoleBlocks($, /сценар/i, "writer"),
+  ];
+  const similarBlock = $(".people-block.similar");
+  const peerRatings = similarBlock.length
+    ? similarBlock.find("section.tab .film-page__rating-friend").toArray()
+      .map((element) => numberFrom($(element).text()))
+      .filter((value): value is number => value !== null && value >= 0 && value <= 10)
+    : null;
+  const originalLanguages = tableValue($, /язык оригинала/i)
+    .split(/[,/]/)
+    .map(clean)
+    .filter(Boolean);
+  const ageClass = $('[class*="mkrf-tooltip-"]').toArray()
+    .map((element) => /mkrf-tooltip-(\d+)/.exec($(element).attr("class") ?? "")?.[1])
+    .find(Boolean);
+  const aggregate = objectValue(jsonLd?.aggregateRating);
+  const currentStatus = $(".statusWidget_current-movie").first();
+
+  return {
+    kinoriumId,
+    entityType: jsonLd?.["@type"] === "TVSeries" ? "series" : "movie",
+    title,
+    originalTitle: clean(stringValue(jsonLd?.alternativeHeadline)) || null,
+    yearFrom: Number.isInteger(year) ? year : null,
+    yearTo: null,
+    kinoriumUrl: absoluteUrl(canonicalUrl || `/${kinoriumId}/`, baseUrl),
+    posterUrl: absoluteUrlOrNull(stringValue(jsonLd?.image), baseUrl),
+    userRating: numberFrom(currentStatus.attr("data-rating")),
+    ratingAt: null,
+    isWatched: currentStatus.hasClass("done"),
+    isWatchlisted: currentStatus.hasClass("future"),
+    genres,
+    countries,
+    runtimeMinutes: isoDurationMinutes(stringValue(jsonLd?.duration)) ?? runtimeFrom($("body").text()),
+    description: clean(stringValue(jsonLd?.description)) || null,
+    kinoriumRating: numberFrom(stringValue(aggregate?.ratingValue)),
+    imdbRating: numberFrom($(".ratingsBlockIMDb .ratingValue,.rating_imdb .value").first().text()),
+    criticsRating: numberFrom($('[class*="rating_criti"] .value,.ratingsBlockCritics .ratingValue').first().text()),
+    credits: uniqueCredits(credits),
+    // Kinorium's JSON-LD genre list contains both broad genres and granular
+    // themes (for example folk horror and body horror), so retain it as the
+    // normalized keyword source as well.
+    keywords: genres,
+    originalLanguages,
+    ageRating: ageClass ? `${ageClass}+` : null,
+    peerRatings,
+  };
 }
 
 export function parseCollectionsPage(html: string, baseUrl: string): Array<Omit<ScrapedCollection, "items">> {
@@ -130,6 +239,115 @@ function inferType(text: string, href: string | undefined): ScrapedEntity["entit
   if (/эпизод|episode/i.test(text)) return "episode";
   if (/сериал|series|tv show/i.test(text)) return "series";
   return "movie";
+}
+
+type JsonLd = Record<string, unknown>;
+
+function movieJsonLd($: cheerio.CheerioAPI): JsonLd | undefined {
+  for (const element of $('script[type="application/ld+json"]').toArray()) {
+    try {
+      const parsed = JSON.parse($(element).text()) as unknown;
+      const candidates = Array.isArray(parsed) ? parsed : [parsed];
+      const movie = candidates.find((value) => {
+        const type = objectValue(value)?.["@type"];
+        return type === "Movie" || type === "TVSeries";
+      });
+      if (movie) return objectValue(movie);
+    } catch {
+      // A malformed unrelated JSON-LD block must not hide a valid later block.
+    }
+  }
+  return undefined;
+}
+
+function objectValue(value: unknown): JsonLd | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as JsonLd : undefined;
+}
+
+function stringValue(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function stringArray(value: unknown): string[] {
+  if (typeof value === "string") return [clean(value)].filter(Boolean);
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => typeof item === "string" ? [clean(item)] : []).filter(Boolean);
+}
+
+function countryNames(value: unknown): string[] {
+  const values = Array.isArray(value) ? value : [value];
+  return values.flatMap((item) => {
+    if (typeof item === "string") return [clean(item)];
+    const name = stringValue(objectValue(item)?.name);
+    return name ? [clean(name)] : [];
+  }).filter(Boolean);
+}
+
+function creditsFromJsonLd(value: unknown, role: ScrapedCredit["role"]): ScrapedCredit[] {
+  const values = Array.isArray(value) ? value : [value];
+  return values.flatMap((item, position) => {
+    const record = objectValue(item);
+    const name = clean(stringValue(record?.name));
+    if (!name) return [];
+    return [{
+      role,
+      kinoriumId: extractPersonId(stringValue(record?.sameAs)),
+      name,
+      position: position + 1,
+    }];
+  });
+}
+
+function creditsFromRoleBlocks(
+  $: cheerio.CheerioAPI,
+  headingPattern: RegExp,
+  role: ScrapedCredit["role"],
+): ScrapedCredit[] {
+  const result: ScrapedCredit[] = [];
+  $(".role.actor_list").each((_index, element) => {
+    const root = $(element);
+    if (!headingPattern.test(clean(root.find("h2").first().text()))) return;
+    root.find('a[data-id],a[href*="/name/"]').each((position, link) => {
+      const name = clean($(link).text());
+      if (!name || name === "...") return;
+      result.push({
+        role,
+        kinoriumId: $(link).attr("data-id") ?? extractPersonId($(link).attr("href") ?? ""),
+        name,
+        position: position + 1,
+      });
+    });
+  });
+  return result;
+}
+
+function uniqueCredits(values: ScrapedCredit[]): ScrapedCredit[] {
+  const seen = new Set<string>();
+  return values.filter((value) => {
+    const key = `${value.role}:${value.kinoriumId ?? value.name.toLowerCase()}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function extractPersonId(value: string): string | null {
+  return /\/name\/(\d+)/.exec(value)?.[1] ?? null;
+}
+
+function tableValue($: cheerio.CheerioAPI, legendPattern: RegExp): string {
+  for (const row of $("tr").toArray()) {
+    const root = $(row);
+    if (!legendPattern.test(clean(root.find("td.legend").text()))) continue;
+    return clean(root.find("td").not(".legend").text());
+  }
+  return "";
+}
+
+function isoDurationMinutes(value: string): number | null {
+  const match = /^PT(?:(\d+)H)?(?:(\d+)M)?$/i.exec(value);
+  if (!match) return null;
+  return Number(match[1] ?? 0) * 60 + Number(match[2] ?? 0);
 }
 
 function parseYears(value: string): { from: number | null; to: number | null } {

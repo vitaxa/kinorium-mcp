@@ -9,6 +9,8 @@ import { openDatabase } from "../db/database.js";
 import { AccountRepository } from "../repositories/account-repository.js";
 import { SyncJobRepository } from "../repositories/sync-job-repository.js";
 import { LibraryRepository } from "../repositories/library-repository.js";
+import { RecommendationRepository } from "../repositories/recommendation-repository.js";
+import { TargetedEnrichmentRepository } from "../repositories/targeted-enrichment-repository.js";
 import { canonicalMcpResource, createOAuthProvider } from "../auth/oauth-provider.js";
 import { AccessTokenVerifier } from "../auth/token-verifier.js";
 import { registerInteractionRoutes } from "../auth/interaction-routes.js";
@@ -21,6 +23,8 @@ const database = openDatabase(config.databasePath);
 const accounts = new AccountRepository(database.db);
 const syncJobs = new SyncJobRepository(database.db);
 const library = new LibraryRepository(database.sqlite);
+const recommendations = new RecommendationRepository(database.sqlite);
+const targetedEnrichment = new TargetedEnrichmentRepository(database.sqlite);
 const provider = createOAuthProvider(config, database);
 const signingJwk = JSON.parse(config.oauthSigningJwk ?? "{}") as Record<string, unknown>;
 const tokenVerifier = new AccessTokenVerifier(config.publicBaseUrl, config.mcpResourceUrl, signingJwk);
@@ -82,6 +86,8 @@ await registerMcpHttpRoutes(app, {
   verifyToken: (token) => tokenVerifier.verify(token),
   createServer: () => createMcpServer({
     library,
+    recommendations,
+    targetedEnrichment,
     syncJobs,
     resourceMetadataUrl: `${config.publicBaseUrl}/.well-known/oauth-protected-resource/mcp`,
   }),

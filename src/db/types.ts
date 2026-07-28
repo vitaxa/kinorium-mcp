@@ -47,6 +47,8 @@ export interface MediaDetailsTable {
   critics_rating: number | null;
   seasons_count: number | null;
   episodes_count: number | null;
+  age_rating: string | null;
+  original_languages_json: string;
 }
 
 export interface PeopleTable {
@@ -64,6 +66,59 @@ export interface NamedLookupTable {
 export interface EntityLookupTable {
   entity_id: string;
   lookup_id: number;
+}
+
+export interface CreditsTable {
+  entity_id: string;
+  role: string;
+  person_kinorium_id: string | null;
+  name: string;
+  position: number;
+}
+
+export interface RecommendationSnapshotsTable {
+  id: string;
+  profile_id: string;
+  snapshot_at: string;
+  source_url: string;
+  candidate_count: number;
+  created_at: Generated<string>;
+}
+
+export interface RecommendationCandidatesTable {
+  snapshot_id: string;
+  entity_id: string;
+  source_rank: number;
+  source_score: number;
+  hybrid_score: number | null;
+  hybrid_confidence: number | null;
+  scored_at: string | null;
+}
+
+export interface PeerRatingAggregatesTable {
+  profile_id: string;
+  entity_id: string;
+  rating_count: number;
+  mean_rating: number | null;
+  median_rating: number | null;
+  standard_deviation: number | null;
+  histogram_json: string;
+  sampled_at: string;
+}
+
+export interface TargetedEnrichmentRequestsTable {
+  id: string;
+  profile_id: string;
+  query_key: string;
+  title: string;
+  year: number | null;
+  status: string;
+  entity_id: string | null;
+  error_message: string | null;
+  requested_at: Generated<string>;
+  started_at: string | null;
+  completed_at: string | null;
+  updated_at: Generated<string>;
 }
 
 export interface UserMediaStateTable {
@@ -195,6 +250,13 @@ export interface DatabaseSchema {
   countries: NamedLookupTable;
   entity_genres: EntityLookupTable;
   entity_countries: EntityLookupTable;
+  credits: CreditsTable;
+  keywords: NamedLookupTable;
+  entity_keywords: EntityLookupTable;
+  recommendation_snapshots: RecommendationSnapshotsTable;
+  recommendation_candidates: RecommendationCandidatesTable;
+  peer_rating_aggregates: PeerRatingAggregatesTable;
+  targeted_enrichment_requests: TargetedEnrichmentRequestsTable;
   user_media_state: UserMediaStateTable;
   watch_events: WatchEventsTable;
   reviews: ReviewsTable;

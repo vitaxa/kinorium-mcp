@@ -64,6 +64,20 @@ export class SyncJobRepository {
     });
   }
 
+  async recoverInterrupted(): Promise<number> {
+    const result = await this.db.updateTable("sync_jobs")
+      .set({
+        status: "failed",
+        error_code: "worker_restarted",
+        error_message: "Worker restarted before the synchronization completed",
+        finished_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .where("status", "=", "running")
+      .executeTakeFirst();
+    return Number(result.numUpdatedRows);
+  }
+
   async updateProgress(id: string, current: number, total?: number) {
     await this.db.updateTable("sync_jobs").set({
       progress_current: current,

@@ -18,6 +18,23 @@ export interface ScrapedEntity {
   kinoriumRating: number | null;
   imdbRating: number | null;
   criticsRating: number | null;
+  credits?: ScrapedCredit[];
+  keywords?: string[];
+  originalLanguages?: string[];
+  ageRating?: string | null;
+  peerRatings?: number[] | null;
+}
+
+export interface ScrapedCredit {
+  role: "director" | "writer" | "actor";
+  kinoriumId: string | null;
+  name: string;
+  position: number;
+}
+
+export interface ScrapedRecommendation {
+  entityKinoriumId: string;
+  sourceRank: number;
 }
 
 export interface ScrapedWatchEvent {
@@ -44,7 +61,9 @@ export interface ScrapedCollection {
 
 export interface SyncSnapshot {
   entities: Map<string, ScrapedEntity>;
+  recommendationEntities?: Map<string, ScrapedEntity>;
   watchEvents: ScrapedWatchEvent[];
   reviews: ScrapedReview[];
   collections: ScrapedCollection[];
+  recommendations?: ScrapedRecommendation[];
 }

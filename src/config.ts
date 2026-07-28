@@ -22,6 +22,7 @@ const envSchema = z.object({
   SYNC_INTERVAL_HOURS: z.coerce.number().positive().default(6),
   SYNC_JITTER_MINUTES: z.coerce.number().nonnegative().default(30),
   SYNC_DETAIL_DAILY_LIMIT: z.coerce.number().int().positive().default(100),
+  SYNC_RECOMMENDATION_DETAIL_DAILY_LIMIT: z.coerce.number().int().positive().default(50),
   LOG_LEVEL: z.string().default("info"),
 });
 
@@ -49,6 +50,7 @@ export interface AppConfig {
   syncIntervalHours: number;
   syncJitterMinutes: number;
   syncDetailDailyLimit: number;
+  syncRecommendationDetailDailyLimit: number;
   logLevel: string;
 }
 
@@ -73,6 +75,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     syncIntervalHours: parsed.SYNC_INTERVAL_HOURS,
     syncJitterMinutes: parsed.SYNC_JITTER_MINUTES,
     syncDetailDailyLimit: parsed.SYNC_DETAIL_DAILY_LIMIT,
+    syncRecommendationDetailDailyLimit: parsed.SYNC_RECOMMENDATION_DETAIL_DAILY_LIMIT,
     logLevel: parsed.LOG_LEVEL,
   };
 }

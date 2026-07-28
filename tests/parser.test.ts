@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCollectionsPage, parseMediaPage } from "../src/sync/kinorium-parser.js";
+import { parseCatalogItemPage, parseCollectionsPage, parseMediaPage, parseSearchResponse } from "../src/sync/kinorium-parser.js";
 
 const mediaHtml = `<!doctype html><html><body>
   <article data-id="12345" data-user-rating="9">
@@ -91,5 +91,94 @@ describe("Kinorium parser", () => {
     expect(result.watchEvents).toHaveLength(1);
     expect(result.watchEvents[0]?.watchedAt).toMatch(/^\d{4}-07-17T18:03:00\.000Z$/);
     expect(result.reviews).toEqual([expect.objectContaining({ entityKinoriumId: "54321", body: "Тестовый комментарий" })]);
+  });
+
+  it("parses a real movie-page shape without retaining similar-user identities", () => {
+    const html = `<!doctype html><html><head>
+      <link rel="canonical" href="https://ru.kinorium.com/11085102/">
+      <script type="application/ld+json">${JSON.stringify({
+        "@type": "Movie",
+        "@id": "https://ru.kinorium.com/11085102/",
+        url: "https://ru.kinorium.com/11085102/",
+        name: "Пример хоррора",
+        alternativeHeadline: "Example Horror",
+        image: "https://images.example/movie.jpg",
+        description: "Описание",
+        datePublished: "2026-07-30",
+        genre: ["Ужасы", "Фолк-хоррор"],
+        duration: "PT1H50M",
+        director: [{ "@type": "Person", name: "Режиссёр", sameAs: "/name/101/" }],
+        actor: [{ "@type": "Person", name: "Актёр", sameAs: "/name/202/" }],
+        aggregateRating: { ratingValue: "6.9" },
+        countryOfOrigin: [{ "@type": "Country", name: "США" }],
+      })}</script>
+    </head><body>
+      <table><tr><td class="legend">язык оригинала</td><td>английский, французский</td></tr></table>
+      <div class="role actor_list"><h2>сценаристы</h2>
+        <a data-id="303" href="/name/303/">Сценарист</a>
+      </div>
+      <a class="film-page__mkrf-icon mkrf-tooltip-18"><span class="box-icon box-icon-mkrf-18"></span></a>
+      <div class="people-block similar">
+        <label class="people-tab-similar">Похожие <span class="rating__value">6.7</span></label>
+        <section class="tab"><div class="content">
+          <a href="/user/private-a/"><span class="film-page__rating-friend film-page__rating-friend_7">7</span></a>
+          <a href="/user/private-b/"><span class="film-page__rating-friend film-page__rating-friend_6">6</span></a>
+          <a href="/user/private-c/"><span class="film-page__rating-friend film-page__rating-friend_7">7</span></a>
+        </div></section>
+      </div>
+      <section id="recom-genre-slider"><div class="item" data-id="99999"><a href="/99999/">Не основной фильм</a></div></section>
+    </body></html>`;
+    const result = parseCatalogItemPage(html, "https://ru.kinorium.com");
+    expect(result).toMatchObject({
+      kinoriumId: "11085102",
+      title: "Пример хоррора",
+      runtimeMinutes: 110,
+      genres: ["Ужасы", "Фолк-хоррор"],
+      countries: ["США"],
+      originalLanguages: ["английский", "французский"],
+      ageRating: "18+",
+      peerRatings: [7, 6, 7],
+    });
+    expect(result?.credits).toEqual([
+      { role: "director", kinoriumId: "101", name: "Режиссёр", position: 1 },
+      { role: "actor", kinoriumId: "202", name: "Актёр", position: 1 },
+      { role: "writer", kinoriumId: "303", name: "Сценарист", position: 1 },
+    ]);
+    expect(JSON.stringify(result)).not.toContain("private-a");
+    expect(result?.kinoriumId).not.toBe("99999");
+  });
+
+  it("distinguishes an empty similar-viewer block from a missing block", () => {
+    const base = `<link rel="canonical" href="https://ru.kinorium.com/12345/">
+      <script type="application/ld+json">{"@type":"Movie","name":"Example","url":"/12345/"}</script>`;
+    expect(parseCatalogItemPage(`${base}<div class="people-block similar"><section class="tab"></section></div>`, "https://ru.kinorium.com")?.peerRatings)
+      .toEqual([]);
+    expect(parseCatalogItemPage(base, "https://ru.kinorium.com")?.peerRatings).toBeNull();
+  });
+
+  it("parses recommendation cards and pagination without assigning personal ratings", () => {
+    const html = `<div class="filmList">
+      <div class="item" data-id="55555" data-user-rating="10">
+        <div class="statusWidgetData" data-movieid="55555" data-moviename="Candidate" data-status=""></div>
+        <a class="filmList__item-title-link" href="/55555/">Candidate</a>
+      </div>
+    </div><a rel="next" href="?page=2">Next</a>`;
+    const result = parseMediaPage(html, "https://ru.kinorium.com/recommendations/movies/", "recommendations");
+    expect(result.entities).toEqual([expect.objectContaining({
+      kinoriumId: "55555",
+      title: "Candidate",
+      userRating: null,
+      isWatched: false,
+    })]);
+    expect(result.nextHref).toBe("https://ru.kinorium.com/recommendations/movies/?page=2");
+  });
+
+  it("parses the HTML fragment returned by Kinorium title search", () => {
+    const result = parseSearchResponse(JSON.stringify({ result: { html: `
+      <div class="movieList"><div class="item" data-id="55501">
+        <a class="movie-title__text" href="/55501/">Тестовый фильм</a><span>2024</span>
+      </div></div>
+    ` } }), "https://ru.kinorium.com");
+    expect(result).toEqual([expect.objectContaining({ kinoriumId: "55501", title: "Тестовый фильм", yearFrom: 2024 })]);
   });
 });

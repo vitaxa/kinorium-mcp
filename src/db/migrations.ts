@@ -243,6 +243,94 @@ CREATE INDEX IF NOT EXISTS watch_events_date_idx ON watch_events(profile_id, wat
 CREATE INDEX IF NOT EXISTS collection_items_position_idx ON collection_items(collection_id, position);
 `,
   },
+  {
+    version: 2,
+    name: "recommendations_and_taste_profile",
+    sql: `
+ALTER TABLE media_details ADD COLUMN age_rating TEXT;
+ALTER TABLE media_details ADD COLUMN original_languages_json TEXT NOT NULL DEFAULT '[]';
+
+CREATE TABLE credits (
+  entity_id TEXT NOT NULL REFERENCES catalog_entities(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK(role IN ('director','writer','actor')),
+  person_kinorium_id TEXT,
+  name TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  PRIMARY KEY(entity_id, role, name)
+);
+CREATE INDEX credits_role_name_idx ON credits(role, name);
+
+CREATE TABLE keywords (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE
+);
+CREATE TABLE entity_keywords (
+  entity_id TEXT NOT NULL REFERENCES catalog_entities(id) ON DELETE CASCADE,
+  lookup_id INTEGER NOT NULL REFERENCES keywords(id) ON DELETE CASCADE,
+  PRIMARY KEY(entity_id, lookup_id)
+);
+
+CREATE TABLE recommendation_snapshots (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  snapshot_at TEXT NOT NULL,
+  source_url TEXT NOT NULL,
+  candidate_count INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX recommendation_snapshots_profile_date_idx
+  ON recommendation_snapshots(profile_id, snapshot_at DESC);
+
+CREATE TABLE recommendation_candidates (
+  snapshot_id TEXT NOT NULL REFERENCES recommendation_snapshots(id) ON DELETE CASCADE,
+  entity_id TEXT NOT NULL REFERENCES catalog_entities(id) ON DELETE CASCADE,
+  source_rank INTEGER NOT NULL,
+  source_score REAL NOT NULL,
+  hybrid_score REAL,
+  hybrid_confidence REAL,
+  scored_at TEXT,
+  PRIMARY KEY(snapshot_id, entity_id)
+);
+CREATE INDEX recommendation_candidates_entity_idx ON recommendation_candidates(entity_id);
+
+CREATE TABLE peer_rating_aggregates (
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  entity_id TEXT NOT NULL REFERENCES catalog_entities(id) ON DELETE CASCADE,
+  rating_count INTEGER NOT NULL,
+  mean_rating REAL,
+  median_rating REAL,
+  standard_deviation REAL,
+  histogram_json TEXT NOT NULL DEFAULT '{}',
+  sampled_at TEXT NOT NULL,
+  PRIMARY KEY(profile_id, entity_id)
+);
+CREATE INDEX peer_rating_aggregates_sampled_idx
+  ON peer_rating_aggregates(profile_id, sampled_at);
+`,
+  },
+  {
+    version: 3,
+    name: "targeted_peer_enrichment",
+    sql: `
+CREATE TABLE targeted_enrichment_requests (
+  id TEXT PRIMARY KEY,
+  profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  query_key TEXT NOT NULL,
+  title TEXT NOT NULL,
+  year INTEGER,
+  status TEXT NOT NULL CHECK(status IN ('queued','running','completed','failed')),
+  entity_id TEXT REFERENCES catalog_entities(id) ON DELETE SET NULL,
+  error_message TEXT,
+  requested_at TEXT NOT NULL DEFAULT (datetime('now')),
+  started_at TEXT,
+  completed_at TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE(profile_id, query_key)
+);
+CREATE INDEX targeted_enrichment_queue_idx
+  ON targeted_enrichment_requests(profile_id, status, requested_at);
+`,
+  },
 ];
 
 export function migrate(sqlite: BetterSqlite3.Database): void {

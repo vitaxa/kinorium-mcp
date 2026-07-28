@@ -9,18 +9,19 @@
 
 ## Что реализовано
 
-- HTTPS MCP endpoint `/mcp` с девятью инструментами и лимитом 50 записей;
+- HTTPS MCP endpoint `/mcp` с двенадцатью инструментами и лимитом 50 записей;
 - локальный OAuth 2.1/OIDC на `oidc-provider`: Authorization Code, обязательный PKCE S256, DCR, resource indicators, JWT, refresh rotation и revocation;
 - DCR только для public-клиентов ChatGPT с callback на `https://chatgpt.com/connector/oauth/...` или `connector_platform_oauth_redirect`;
 - одноразовый администратор с Argon2id-хешем пароля, явный consent, rate limiting, SameSite/HttpOnly cookies и CSRF для административных actions;
 - SQLite в WAL-режиме, Kysely repositories, FTS5 для названий и отзывов;
 - отдельный Playwright worker: обычный persistent Chromium profile, concurrency 1, паузы, `Retry-After`, exponential backoff и остановка на CAPTCHA/401/403/повторном 429;
 - вход в Kinorium через временную сессию обычного системного Chromium/noVNC; пароль, Google OAuth, CAPTCHA и 2FA вводятся прямо на странице Kinorium без Playwright-управления;
-- инкрементальная синхронизация каждые 6 часов с jitter ±30 минут, еженедельный reconcile и ежедневное обогащение до 100 карточек;
+- инкрементальная синхронизация каждые 6 часов с jitter ±30 минут, еженедельный reconcile, ежедневное обогащение до 100 личных и 50 рекомендованных карточек;
+- персональная лента рекомендаций Kinorium и только обезличенные агрегаты оценок выбранных Kinorium похожих пользователей;
 - атомарное применение полностью собранного снимка: незавершённый сбор не заменяет последнюю целостную копию;
 - Docker Compose: `app`, `worker`, `browser`, `caddy`.
 
-Read-инструменты импортируют только SQLite repositories. Playwright подключён лишь к `worker` и `browser`, поэтому обычный вопрос ChatGPT технически не вызывает Kinorium.
+Playwright подключён лишь к `worker` и `browser`. Точечный запрос peer-оценок ставит задачу в их последовательную очередь; он не запускает браузер из HTTP/MCP-процесса.
 
 ## MCP-инструменты
 
@@ -29,14 +30,19 @@ Read-инструменты импортируют только SQLite repositor
 | `get_profile_summary` | Сводка профиля и свежесть снимка | `kinorium:read` |
 | `search_library` | FTS-поиск и фильтры по статусам, спискам, жанрам, странам, годам, оценкам и датам | `kinorium:read` |
 | `get_catalog_item` | Карточка, оценка, просмотры, отзыв и списки | `kinorium:read` |
+| `get_peer_rating_evidence` | Анонимные оценки похожих пользователей по точному названию; при отсутствии свежего кэша ставит фильм в неограниченную точечную очередь | `kinorium:read` |
 | `list_collections` | Пользовательские списки | `kinorium:read` |
 | `get_collection_items` | Элементы списка с теми же фильтрами | `kinorium:read` |
 | `get_diary` | История просмотров и повторы | `kinorium:read` |
 | `analyze_profile` | Локальные агрегаты по жанру, стране, году, десятилетию, типу и оценке | `kinorium:read` |
+| `get_taste_profile` | Положительные и отрицательные признаки вкуса, фильмы-якоря и изменение средней оценки | `kinorium:read` |
+| `get_recommendations` | Внешние кандидаты Kinorium с гибридным score и обезличенными оценками похожих пользователей | `kinorium:read` |
 | `get_sync_status` | Статус задания без сетевых обращений | `kinorium:read` |
 | `sync_now` | Поставить `incremental`, `full_reconcile` или `enrich_missing` в очередь | `kinorium:sync` |
 
-Повторный `sync_now`, пока задание уже активно, возвращает тот же `job_id`. Read tools помечены `readOnlyHint: true`; `sync_now` — `readOnlyHint: false`, `destructiveHint: false`.
+Повторный `sync_now`, пока задание уже активно, возвращает тот же `job_id`. `get_peer_rating_evidence` объединяет дубли одного названия и возвращает свежий кэш до 14 дней; число разных точечных запросов в сутки не ограничено. Он помечен `readOnlyHint: false`, так как добавляет запись в локальную очередь; `sync_now` также имеет `readOnlyHint: false`, `destructiveHint: false`.
+
+`recommendation_score` — относительный сигнал релевантности, а не прогноз личной оценки. По умолчанию просмотренное исключается, watchlist сохраняется с явной пометкой, а порядок объединяет позицию в ленте Kinorium, обезличенный агрегат оценок похожих пользователей и совпадение с локальным профилем вкуса. Имена, ссылки и идентификаторы похожих пользователей не сохраняются.
 
 ## Развёртывание на сервере (VDS)
 
@@ -173,7 +179,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml down
 
 ## Парсеры Kinorium
 
-Parser-тесты используют только небольшие обезличенные DOM-фикстуры. Разметка Kinorium не является стабильным публичным API, поэтому перед production sync следует проверить selectors на собственных страницах Ratings, Watchlist, Diary, Reviews, Lists и карточках. Если Kinorium изменит DOM, корректируется только [`src/sync/kinorium-parser.ts`](src/sync/kinorium-parser.ts); SQLite/MCP/OAuth слои от него не зависят.
+Parser-тесты используют только небольшие обезличенные DOM-фикстуры. Разметка Kinorium не является стабильным публичным API, поэтому перед production sync следует проверить selectors на собственных страницах Ratings, Watchlist, Diary, Reviews, Lists, Recommendations и карточках. Если Kinorium изменит DOM, корректируется только [`src/sync/kinorium-parser.ts`](src/sync/kinorium-parser.ts); SQLite/MCP/OAuth слои от него не зависят.
 
 Синхронизация намеренно консервативна:
 

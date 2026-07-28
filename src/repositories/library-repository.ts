@@ -3,6 +3,7 @@ import { clampLimit, decodeCursor, encodeCursor } from "../shared/pagination.js"
 
 export interface LibraryFilters {
   query?: string;
+  reviewQuery?: string;
   entityTypes?: string[];
   states?: Array<"watched" | "watchlist" | "rated" | "reviewed">;
   collectionIds?: string[];
@@ -146,6 +147,14 @@ export class LibraryRepository {
       JOIN collection_items ci ON ci.collection_id=c.id
       WHERE c.profile_id=? AND ci.entity_id=? ORDER BY c.name
     `).all(profileId, entityId);
+    const credits = this.sqlite.prepare(`
+      SELECT role, person_kinorium_id, name, position
+      FROM credits WHERE entity_id=? ORDER BY role, position
+    `).all(entityId);
+    const keywords = this.sqlite.prepare(`
+      SELECT k.name FROM keywords k JOIN entity_keywords ek ON ek.lookup_id=k.id
+      WHERE ek.entity_id=? ORDER BY k.name
+    `).all(entityId);
     return {
       ...entitySummary(row),
       description: row.description ?? null,
@@ -156,8 +165,12 @@ export class LibraryRepository {
         imdb: row.imdb_rating ?? null,
         critics: row.critics_rating ?? null,
       },
+      age_rating: row.age_rating ?? null,
+      original_languages: jsonStringArray(row.original_languages_json),
       genres: genres.map((item) => (item as { name: string }).name),
       countries: countries.map((item) => (item as { name: string }).name),
+      credits,
+      keywords: keywords.map((item) => (item as { name: string }).name),
       watches,
       review: review ?? null,
       collections,
@@ -240,6 +253,11 @@ export class LibraryRepository {
       decade: { joins: "", value: "CAST((e.year_from/10)*10 AS TEXT) || 's'" },
       media_type: { joins: "", value: "e.entity_type" },
       rating: { joins: "", value: "CAST(s.user_rating AS TEXT)" },
+      director: { joins: "JOIN credits d ON d.entity_id=e.id AND d.role='director'", value: "d.name" },
+      writer: { joins: "JOIN credits d ON d.entity_id=e.id AND d.role='writer'", value: "d.name" },
+      actor: { joins: "JOIN credits d ON d.entity_id=e.id AND d.role='actor'", value: "d.name" },
+      keyword: { joins: "JOIN entity_keywords ek ON ek.entity_id=e.id JOIN keywords d ON d.id=ek.lookup_id", value: "d.name" },
+      language: { joins: "JOIN media_details md_dim ON md_dim.entity_id=e.id JOIN json_each(md_dim.original_languages_json) d", value: "d.value" },
     };
     const selected = dimensions[groupBy];
     if (!selected) throw new Error("Unsupported group_by");
@@ -268,6 +286,14 @@ function appendEntityFilters(
       ? "catalog_entities_fts MATCH ?"
       : "e.rowid IN (SELECT rowid FROM catalog_entities_fts WHERE catalog_entities_fts MATCH ?)");
     params.push(ftsQuery(filters.query));
+  }
+  if (filters.reviewQuery) {
+    conditions.push(`EXISTS (
+      SELECT 1 FROM reviews r
+      WHERE r.profile_id=s.profile_id AND r.entity_id=e.id
+        AND r.rowid IN (SELECT rowid FROM reviews_fts WHERE reviews_fts MATCH ?)
+    )`);
+    params.push(ftsQuery(filters.reviewQuery));
   }
   addInFilter(conditions, params, "e.entity_type", filters.entityTypes);
   if (filters.states?.includes("watched")) conditions.push("s.is_watched=1");
@@ -355,4 +381,14 @@ function entitySummary(row: EntityRow) {
       last_watched_at: row.last_watched_at,
     },
   };
+}
+
+function jsonStringArray(value: unknown): string[] {
+  if (typeof value !== "string") return [];
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
 }

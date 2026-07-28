@@ -12,6 +12,8 @@ const worker = new SyncWorker(config, database, profileDir);
 let stopping = false;
 let incrementalTimer: NodeJS.Timeout | undefined;
 
+await jobs.recoverInterrupted();
+
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => { stopping = true; });
 
 const weekly = new Cron("0 4 * * 0", { timezone: process.env.TZ ?? "Europe/Moscow" }, () => void schedule("full_reconcile"));
